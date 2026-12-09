@@ -142,7 +142,8 @@ func (o *OrderedMap) Sort(lessFunc func(a *pair, b *pair) bool) {
 	}
 }
 
-// MarshalJSON must return no duplicates, and should since orderedMap keys are
+// MarshalJSON writes keys in order as compact JSON, with no trailing newlines
+// from the encoder. Output has no duplicate keys since orderedMap keys are
 // unique.
 func (o OrderedMap) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
@@ -157,11 +158,13 @@ func (o OrderedMap) MarshalJSON() ([]byte, error) {
 		if err := encoder.Encode(k); err != nil {
 			return nil, err
 		}
+		buf.Truncate(buf.Len() - 1) // strip Encode's trailing newline
 		buf.WriteByte(':')
 		// add value
 		if err := encoder.Encode(o.values[k]); err != nil {
 			return nil, err
 		}
+		buf.Truncate(buf.Len() - 1) // strip Encode's trailing newline
 	}
 	buf.WriteByte('}')
 	return buf.Bytes(), nil
