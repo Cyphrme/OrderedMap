@@ -26,6 +26,7 @@ package orderedmap
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 )
@@ -141,7 +142,8 @@ func (o *OrderedMap) Sort(lessFunc func(a *pair, b *pair) bool) {
 	}
 }
 
-// MarshalJSON must return no duplicates, and should since orderedMap keys are
+// MarshalJSON writes keys in order as compact JSON, with no trailing newlines
+// from the encoder. Output has no duplicate keys since orderedMap keys are
 // unique.
 func (o OrderedMap) MarshalJSON() ([]byte, error) {
 	var buf bytes.Buffer
@@ -156,17 +158,32 @@ func (o OrderedMap) MarshalJSON() ([]byte, error) {
 		if err := encoder.Encode(k); err != nil {
 			return nil, err
 		}
+		buf.Truncate(buf.Len() - 1) // strip Encode's trailing newline
 		buf.WriteByte(':')
 		// add value
 		if err := encoder.Encode(o.values[k]); err != nil {
 			return nil, err
 		}
+		buf.Truncate(buf.Len() - 1) // strip Encode's trailing newline
 	}
 	buf.WriteByte('}')
 	return buf.Bytes(), nil
 }
 
+// A JSON null unmarshals to an empty OrderedMap.
+//
+// encoding/json sets a pointer to nil when unmarshaling JSON null into *T, and
+// does not call UnmarshalJSON. To apply null to an existing OrderedMap, pass
+// the *OrderedMap to json.Unmarshal (not a pointer to it) or call
+// UnmarshalJSON directly.
 func (o *OrderedMap) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if bytes.Equal(b, []byte("null")) {
+		o.keys = []string{}
+		o.values = map[string]any{}
+		return nil
+	}
+
 	err := CheckDuplicate(json.NewDecoder(bytes.NewReader(b)))
 	if err != nil {
 		return err
@@ -307,12 +324,34 @@ func decodeSlice(dec *json.Decoder, s []any) error {
 	}
 }
 
-// ErrJSONDuplicate allows applications to check for JSON duplicate error.
-type ErrJSONDuplicate error
+// ErrJSONDuplicate is returned when CheckDuplicate or UnmarshalJSON encounters
+// a duplicate JSON object key. Compare with errors.Is. To get the field name,
+// use errors.As with *DuplicateFieldError.
+var ErrJSONDuplicate = errors.New("orderedmap: JSON duplicate field")
+
+// DuplicateFieldError names the duplicate JSON key. It unwraps to
+// ErrJSONDuplicate.
+//
+//	var e *DuplicateFieldError
+//	if errors.As(err, &e) {
+//		_ = e.Field
+//	}
+type DuplicateFieldError struct {
+	Field string
+}
+
+func (e *DuplicateFieldError) Error() string {
+	return fmt.Sprintf("orderedmap: JSON duplicate field %q", e.Field)
+}
+
+func (e *DuplicateFieldError) Unwrap() error {
+	return ErrJSONDuplicate
+}
 
 // CheckDuplicate checks for JSON duplicates on ingest (unmarshal).  Note that
 // Go maps and structs and Javascript objects (ES6) already require unique
-// JSON names.  See the Coze FAQ on duplicates.
+// JSON names. Duplicate keys return a *DuplicateFieldError, which unwraps to
+// ErrJSONDuplicate.  See the Coze FAQ on duplicates.
 //
 // Duplicate JSON fields are a security issue that wasn't addressed by the
 // original spec that results in surprising behavior and is a source of bugs.
@@ -320,9 +359,8 @@ type ErrJSONDuplicate error
 // Vulnerabilities](https://bishopfox.com/blog/json-interoperability-vulnerabilities)"
 // and control-f "duplicate".
 //
-// Until Go releases the planned revision to the JSON package (See
-// https://github.com/go-json-experiment/json), or adds support for erroring on
-// duplicates to the current package, this function is needed.
+// encoding/json/v2, stable in Go 1.27, rejects duplicate keys. This helper
+// remains useful with encoding/json v1, which still uses last-value-wins.
 //
 // After JSON was widely adopted, Douglas Crockford (JSON's inventor), tried to
 // fix this by updating JSON to define "must error on duplicates" as the correct
@@ -363,7 +401,7 @@ func CheckDuplicate(d *json.Decoder) error {
 
 			key := t.(string)
 			if keys[key] { // Check for duplicates.
-				return ErrJSONDuplicate(fmt.Errorf("Coze: JSON duplicate field %q", key))
+				return &DuplicateFieldError{Field: key}
 			}
 			keys[key] = true
 
