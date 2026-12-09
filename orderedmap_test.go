@@ -25,6 +25,8 @@ package orderedmap
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -356,6 +358,8 @@ func TestOrderedMapUnmarshalJSONDuplicate(t *testing.T) {
 	err := json.Unmarshal([]byte(s), &o)
 	if err == nil {
 		t.Errorf("orderedMap unmarshal did not error on duplicate key")
+	} else if !errors.Is(err, ErrJSONDuplicate) {
+		t.Errorf("unexpected error: %v", err)
 	}
 }
 
@@ -543,5 +547,33 @@ func TestOrderedMap_empty_map(t *testing.T) {
 		t.Error("Empty map does not serialize to json correctly")
 		t.Error("Expect", srcStr)
 		t.Error("Got", marshalledStr)
+	}
+}
+
+func TestErrJSONDuplicate(t *testing.T) {
+	plain := fmt.Errorf("orderedmap: JSON duplicate field %q", "a")
+	if errors.Is(plain, ErrJSONDuplicate) {
+		t.Fatal("plain fmt.Errorf should not match ErrJSONDuplicate")
+	}
+	var de *DuplicateFieldError
+	if errors.As(plain, &de) {
+		t.Fatal("plain fmt.Errorf should not match DuplicateFieldError")
+	}
+
+	err := CheckDuplicate(json.NewDecoder(strings.NewReader(`{"a":1,"a":2}`)))
+	if err == nil {
+		t.Fatal("expected duplicate error")
+	}
+	if !errors.Is(err, ErrJSONDuplicate) {
+		t.Fatalf("errors.Is failed: %v", err)
+	}
+	if !errors.As(err, &de) {
+		t.Fatalf("errors.As failed: %v", err)
+	}
+	if de.Field != "a" {
+		t.Fatalf("Field = %q, want a", de.Field)
+	}
+	if err.Error() != `orderedmap: JSON duplicate field "a"` {
+		t.Fatalf("Error() = %q", err.Error())
 	}
 }
