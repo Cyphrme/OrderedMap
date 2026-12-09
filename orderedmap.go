@@ -26,8 +26,10 @@ package orderedmap
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 )
 
@@ -67,6 +69,12 @@ func New() *OrderedMap {
 
 func (o *OrderedMap) Get(key string) any {
 	return o.values[key]
+}
+
+// GetOK returns the value for key and whether key is present.
+func (o *OrderedMap) GetOK(key string) (any, bool) {
+	val, ok := o.values[key]
+	return val, ok
 }
 
 func (o *OrderedMap) Set(key string, value any) {
@@ -184,15 +192,14 @@ func (o *OrderedMap) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 
-	err := CheckDuplicate(json.NewDecoder(bytes.NewReader(b)))
-	if err != nil {
+	if err := checkJSON(b); err != nil {
 		return err
 	}
 
 	if o.values == nil {
 		o.values = map[string]any{}
 	}
-	err = json.Unmarshal(b, &o.values)
+	err := json.Unmarshal(b, &o.values)
 	if err != nil {
 		return err
 	}
@@ -322,6 +329,32 @@ func decodeSlice(dec *json.Decoder, s []any) error {
 			}
 		}
 	}
+}
+
+// checkJSON checks that b is a single JSON value with valid UTF-8 and no
+// duplicate names at any depth, using encoding/json/v2's jsontext. Duplicate
+// names are matched after unescaping, so "a" and "\u0061" are duplicates.
+func checkJSON(b []byte) error {
+	d := jsontext.NewDecoder(bytes.NewBuffer(b))
+	if err := d.SkipValue(); err != nil {
+		return jsonErr(err)
+	}
+	if _, err := d.ReadToken(); err != io.EOF {
+		if err == nil {
+			err = errors.New("orderedmap: invalid data after top-level value")
+		}
+		return err
+	}
+	return nil
+}
+
+// jsonErr converts a jsontext duplicate name error into a *DuplicateFieldError.
+func jsonErr(err error) error {
+	var se *jsontext.SyntacticError
+	if errors.As(err, &se) && errors.Is(se.Err, jsontext.ErrDuplicateName) {
+		return &DuplicateFieldError{Field: se.JSONPointer.LastToken()}
+	}
+	return err
 }
 
 // ErrJSONDuplicate is returned when CheckDuplicate or UnmarshalJSON encounters

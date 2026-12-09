@@ -626,3 +626,41 @@ func TestMarshalJSONNoNewlines(t *testing.T) {
 		t.Errorf("MarshalJSON = %s", b)
 	}
 }
+
+func TestUnmarshalJSONStrict(t *testing.T) {
+	for _, tc := range []struct {
+		name, in string
+		dup      bool // expect a duplicate-name error
+	}{
+		{"duplicate", `{"a":1,"a":2}`, true},
+		{"escaped duplicate", `{"a":1,"\u0061":2}`, true},
+		{"nested duplicate", `{"a":[{"b":1,"b":2}]}`, true},
+		{"invalid UTF-8 value", "{\"a\":\"\xff\"}", false},
+		{"invalid UTF-8 name", "{\"\xff\":1}", false},
+		{"lone surrogate", `{"a":"\ud800"}`, false},
+		{"trailing data", `{"a":1} {"b":2}`, false},
+	} {
+		o := New()
+		err := o.UnmarshalJSON([]byte(tc.in))
+		if err == nil {
+			t.Errorf("%s: expected error", tc.name)
+		} else if errors.Is(err, ErrJSONDuplicate) != tc.dup {
+			t.Errorf("%s: duplicate=%v, want %v: %v", tc.name, !tc.dup, tc.dup, err)
+		}
+	}
+}
+
+func TestGetOK(t *testing.T) {
+	o := New()
+	o.Set("a", nil)
+	if v, ok := o.GetOK("a"); !ok || v != nil {
+		t.Errorf("GetOK(a) = %v, %v; want nil, true", v, ok)
+	}
+	if v, ok := o.GetOK("missing"); ok || v != nil {
+		t.Errorf("GetOK(missing) = %v, %v; want nil, false", v, ok)
+	}
+	o.Delete("a")
+	if _, ok := o.GetOK("a"); ok {
+		t.Error("GetOK(a) after Delete: want false")
+	}
+}
